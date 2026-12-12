@@ -13,6 +13,12 @@ use crate::{Context, Error, Filesystem, Game, Graphics};
 // Target roughly 60 updates per second
 const UPDATE_INTERVAL: Duration = Duration::from_secs(1).checked_div(60).unwrap();
 
+fn next_update_deadline(current_deadline: Instant, finished_at: Instant) -> Instant {
+    let elapsed = finished_at.duration_since(current_deadline);
+    let elapsed_in_interval = elapsed.as_nanos() % UPDATE_INTERVAL.as_nanos();
+    finished_at + (UPDATE_INTERVAL - Duration::from_nanos(elapsed_in_interval as u64))
+}
+
 pub(crate) fn run<G: Game>(
     event_loop: EventLoop<()>,
     window_attributes: WindowAttributes,
@@ -66,10 +72,11 @@ impl<G: Game, F> Application<G, F> {
         let Some(game) = &mut self.game else {
             return false;
         };
+        let current_deadline = self.next_update.unwrap_or(now);
         context.advance(now);
         game.update(context);
         context.input_mut().finish_update();
-        self.next_update = Some(Instant::now() + UPDATE_INTERVAL);
+        self.next_update = Some(next_update_deadline(current_deadline, Instant::now()));
         true
     }
 
@@ -192,5 +199,21 @@ impl<G: Game, F: FnOnce(&Context) -> Result<G, Error>> ApplicationHandler for Ap
         }
         self.game = None;
         self.context = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Instant, next_update_deadline};
+
+    #[test]
+    fn update_work_counts_toward_the_interval() {
+        let started_at = Instant::now();
+        let finished_at = started_at + Duration::from_millis(4);
+
+        assert_eq!(
+            next_update_deadline(started_at, finished_at) - started_at,
+            Duration::from_nanos(16_666_666),
+        );
     }
 }
