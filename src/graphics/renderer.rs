@@ -301,9 +301,18 @@ impl Renderer {
         let mut vertices = Vec::new();
         let mut draws = Vec::new();
         for quad in geometry::project(&frame) {
-            let bind_group = match quad.command {
-                DrawCommand::Sprite { image, .. } => Some(self.image_bind_group(image)?),
-                DrawCommand::Rectangle(_) => None,
+            let (bind_group, rectangle_color) = match quad.command {
+                DrawCommand::Sprite { image, .. } => (Some(self.image_bind_group(image)?), None),
+                DrawCommand::Rectangle(rectangle) => {
+                    let color = rectangle.color.linear();
+                    let rgba = [
+                        color.r as f32,
+                        color.g as f32,
+                        color.b as f32,
+                        color.a as f32,
+                    ];
+                    (None, Some(rgba))
+                }
             };
             let start = (vertices.len() / VERTEX_SIZE) as u32;
             for (x, y, u, v) in [
@@ -314,18 +323,7 @@ impl Renderer {
                 (quad.left, quad.bottom, quad.u_left, quad.v_bottom),
                 (quad.right, quad.bottom, quad.u_right, quad.v_bottom),
             ] {
-                let attributes = match quad.command {
-                    DrawCommand::Rectangle(rectangle) => {
-                        let color = rectangle.color.linear();
-                        [
-                            color.r as f32,
-                            color.g as f32,
-                            color.b as f32,
-                            color.a as f32,
-                        ]
-                    }
-                    DrawCommand::Sprite { .. } => [u, v, 0.0, 0.0],
-                };
+                let attributes = rectangle_color.unwrap_or([u, v, 0.0, 0.0]);
                 for value in [
                     x,
                     y,
