@@ -53,7 +53,28 @@ struct Application<G, F> {
     next_update: Option<Instant>,
 }
 
-impl<G: Game, F> Application<G, F> {
+impl<G: Game, F: FnOnce(&Context) -> Result<G, Error>> Application<G, F> {
+    fn initialize(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+        let window = event_loop
+            .create_window(self.window_attributes.clone())
+            .map_err(Error::WindowCreation)?;
+        let graphics = pollster::block_on(Graphics::new(window, self.proxy.clone()))?;
+        let filesystem = self
+            .filesystem
+            .take()
+            .expect("context is constructed only once");
+        let context = Context::new(graphics, filesystem);
+        let create_game = self
+            .create_game
+            .take()
+            .expect("game is constructed only once");
+        let game = create_game(&context)?;
+
+        self.game = Some(game);
+        self.context = Some(context);
+        Ok(())
+    }
+
     fn schedule_redraw(&mut self) {
         if self.error.is_none()
             && let Some(context) = &self.context
@@ -95,30 +116,9 @@ impl<G: Game, F: FnOnce(&Context) -> Result<G, Error>> ApplicationHandler for Ap
             self.schedule_redraw();
             return;
         }
-        match event_loop.create_window(self.window_attributes.clone()) {
-            Ok(window) => match pollster::block_on(Graphics::new(window, self.proxy.clone())) {
-                Ok(graphics) => {
-                    let filesystem = self
-                        .filesystem
-                        .take()
-                        .expect("context is constructed only once");
-                    let context = Context::new(graphics, filesystem);
-                    let create_game = self
-                        .create_game
-                        .take()
-                        .expect("game is constructed only once");
-                    match create_game(&context) {
-                        Ok(game) => {
-                            self.game = Some(game);
-                            self.context = Some(context);
-                            self.schedule_redraw();
-                        }
-                        Err(error) => self.fail(event_loop, error),
-                    }
-                }
-                Err(error) => self.fail(event_loop, error),
-            },
-            Err(error) => self.fail(event_loop, Error::WindowCreation(error)),
+        match self.initialize(event_loop) {
+            Ok(()) => self.schedule_redraw(),
+            Err(error) => self.fail(event_loop, error),
         }
     }
 
